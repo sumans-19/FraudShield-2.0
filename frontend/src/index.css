@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+/* ===================================================================
+   FraudShield AI — Green + White + Black theme
+   Three-tier hierarchy:
+     • Black  = surfaces, panels, deep containers
+     • White  = primary text, key numbers, the brand mark
+     • Green  = accents, status, CTAs, glow, focus, tags
+   The only colour family is emerald — every accent is a green shade.
+   =================================================================== */
+@theme {
+  --font-sans: "Manrope", system-ui, sans-serif;
+
+  /* ---- Green scale (the only accent colour used in the product) ----
+     50  #ECFDF5  lightest wash (hover bg, soft borders)
+     100 #D1FAE5  light surface (tooltips, secondary fills)
+     200 #A7F3D0  light accent (icons on dark bg)
+     300 #6EE7B7  bright accent (text highlights)
+     400 #34D399  BRAND glow (focus ring, kingpin glow, hero)
+     500 #10B981  PRIMARY (most used, primary buttons)
+     600 #059669  primary-dark (active state, button border)
+     700 #047857  secondary accent (icon tiles, hover states)
+     800 #065F46  deep accent (panel headers, dividers)
+     900 #064E3B  darkest accent (subtle dividers)
+     950 #022C22  near-black accent (button glow shadow)
+  */
+
+  /* ---- Surfaces (BLACK tier) ---- */
+  --color-bg:           #000000;   /* page background — pure black */
+  --color-dashboard:    #000000;   /* main content */
+  --color-sidebar:      #0A0A0A;   /* sidebar — near-black, slight warmth */
+  --color-card:         #0F0F0F;   /* cards — slightly lifted black */
+  --color-card-hover:   #161616;
+  --color-card-deep:    #050505;   /* deepest surface (input fields) */
+  --color-divider:      rgba(255, 255, 255, 0.08);
+
+  /* ---- Green accents (the only colour used for status/CTA) ---- */
+  --color-accent:       #10B981;
+  --color-accent-light: #34D399;
+  --color-accent-dark:  #047857;
+  --color-accent-darker:#065F46;
+  --color-accent-glow:  #34D399;
+
+  /* ---- Text (WHITE tier) ---- */
+  --color-primary:   #FFFFFF;   /* main text — pure white */
+  --color-secondary: #D1FAE5;   /* sub text — light green-100 */
+  --color-muted:     #8B96A1;   /* tertiary — neutral gray (NOT green) */
+  --color-faint:     rgba(255, 255, 255, 0.40);
+  --color-dim:       #4B5563;   /* even dimmer */
+
+  /* ---- Semantic — all green tones, no red/yellow/blue ---- */
+  --color-success: #10B981;
+  --color-warning: #34D399;  /* warmer green for warnings */
+  --color-error:   #047857;  /* destructive, kept monochrome */
+  --color-info:    #34D399;
+
+  --radius-card:   20px;
+  --radius-banner: 24px;
+  --radius-search: 9999px;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--color-bg);
+  color: var(--color-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar { display: none; }
+* { -ms-overflow-style: none; scrollbar-width: none; }
