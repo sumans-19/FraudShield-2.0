@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Shield, Target, ShieldCheck, Globe2, LogOut, Radio,
   ChevronDown, Users, Building2, Crown, Fingerprint, Phone, Network, Banknote,
+  MessageSquare,
 } from 'lucide-react';
 
 const navItems = [
@@ -22,6 +23,7 @@ const navItems = [
   { id: 'shield', icon: ShieldCheck, label: 'Scam Shield' },
   { id: 'geo',    icon: Globe2,      label: 'Geo Intel' },
   { id: 'currency', icon: Banknote,   label: 'Currency Check' },
+  { id: 'citizen-shield', icon: MessageSquare, label: 'Citizen Shield' },
 ];
 
 export default function Sidebar({ activeView, setActiveView, activeSection, setActiveSection, user, onSignOut }) {

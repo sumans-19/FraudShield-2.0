@@ -43,6 +43,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ---------- Multi-Channel Router (Feature 5) ----------------------------
+from multichannel import channel_router
+app.include_router(channel_router.router, prefix="/api/channel", tags=["multichannel"])
+
 # ---------------------------------------------------------------------------
 # In-memory state (graph + geo live feed)
 # ---------------------------------------------------------------------------

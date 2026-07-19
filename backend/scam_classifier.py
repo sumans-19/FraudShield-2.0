@@ -202,11 +202,25 @@ Now analyse the citizen's transcript and respond with ONLY the JSON.
 """
 
 
-def _band(score: int) -> str:
+def _parse_score(val) -> int:
+    """Safely parse a risk score from int, float, string, tuple, or list."""
+    try:
+        if isinstance(val, (list, tuple)):
+            val = val[0] if val else 0
+        if isinstance(val, str):
+            digits = re.findall(r'\d+', val)
+            val = digits[0] if digits else 0
+        return max(0, min(100, int(val)))
+    except Exception:
+        return 0
+
+
+def _band(score) -> str:
     """Map a numeric score to one of the three risk buckets."""
-    if score >= HIGH_RISK_THRESHOLD:
+    s = _parse_score(score)
+    if s >= HIGH_RISK_THRESHOLD:
         return "HIGH_RISK_SCAM"
-    if score >= SUSPICIOUS_THRESHOLD:
+    if s >= SUSPICIOUS_THRESHOLD:
         return "SUSPICIOUS"
     return "SAFE"
 
@@ -353,30 +367,51 @@ def _claude_analyze(text: str) -> Dict:
 
 
 def _gemini_analyze(text: str) -> Dict:
-    """Google Gemini (gemini-1.5-flash) as a secondary LLM. Raises on any failure."""
+    """Google Gemini REST client to bypass gRPC networking limitations in sandboxes. Raises on any failure."""
+    import urllib.request
+    import json
+
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not set in environment")
 
-    import google.generativeai as genai
+    model_name = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
 
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(
-        model_name=os.getenv("GEMINI_MODEL", "gemini-1.5-flash"),
-        system_instruction=SYSTEM_PROMPT,
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": f"SYSTEM INSTRUCTION:\n{SYSTEM_PROMPT}\n\nAnalyse the following citizen-reported transcript:\n\n\"\"\"\n{text}\n\"\"\""
+                    }
+                ]
+            }
+        ],
+        "generationConfig": {
+            "maxOutputTokens": 900,
+            "temperature": 0.0
+        }
+    }
+
+    headers = {
+        "Content-Type": "application/json"
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST"
     )
 
-    response = model.generate_content(
-        f"Analyse the following citizen-reported transcript:\n\n\"\"\"\n{text}\n\"\"\"",
-        generation_config=genai.types.GenerationConfig(
-            max_output_tokens=900,
-            temperature=0.0,
-        ),
-    )
-    raw_text = response.text or ""
+    with urllib.request.urlopen(req, timeout=5) as response:
+        res = json.loads(response.read().decode("utf-8"))
+        raw_text = res['candidates'][0]['content']['parts'][0]['text']
+
     cleaned = _strip_code_fences(raw_text)
     result = json.loads(cleaned)
-    result.setdefault("engine", "gemini")
+    result.setdefault("engine", "gemini-rest")
     return result
 
 
@@ -398,26 +433,13 @@ def analyze_scam_risk(conversation_text: str) -> Dict:
             "engine": "input-validation",
         }
 
-    try:
-        result = _claude_analyze(conversation_text)
-        # Normalise / sanity-check fields before returning
-        result["risk_level"] = result.get("risk_level", _band(int(result.get("risk_score", 0))))
-        result["risk_score"] = int(result.get("risk_score", 0))
-        result["red_flags_detected"] = list(result.get("red_flags_detected", []))
-        result["explanation"] = str(result.get("explanation", "")).strip()
-        result["recommended_action"] = str(
-            result.get("recommended_action", "Stay alert and verify identity before sharing details.")
-        ).strip()
-        # Bump recommended_action to include 1930 if HIGH_RISK but the model forgot
-        if result["risk_level"] == "HIGH_RISK_SCAM" and "1930" not in result["recommended_action"]:
-            result["recommended_action"] += " Report at 1930 (cybercrime.gov.in)."
-        return result
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Claude analysis failed (%s) — trying Gemini next.", exc)
+    # If Anthropic API key is configured, attempt Claude first
+    if os.getenv("ANTHROPIC_API_KEY"):
         try:
-            result = _gemini_analyze(conversation_text)
-            result["risk_level"] = result.get("risk_level", _band(int(result.get("risk_score", 0))))
-            result["risk_score"] = int(result.get("risk_score", 0))
+            result = _claude_analyze(conversation_text)
+            score = _parse_score(result.get("risk_score", 0))
+            result["risk_score"] = score
+            result["risk_level"] = str(result.get("risk_level", _band(score))).strip()
             result["red_flags_detected"] = list(result.get("red_flags_detected", []))
             result["explanation"] = str(result.get("explanation", "")).strip()
             result["recommended_action"] = str(
@@ -426,9 +448,26 @@ def analyze_scam_risk(conversation_text: str) -> Dict:
             if result["risk_level"] == "HIGH_RISK_SCAM" and "1930" not in result["recommended_action"]:
                 result["recommended_action"] += " Report at 1930 (cybercrime.gov.in)."
             return result
-        except Exception as exc2:  # noqa: BLE001
-            log.warning("Gemini analysis failed (%s) — falling back to keyword engine.", exc2)
-            return _fallback_from_keywords(conversation_text, reason=str(exc2)[:120])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Claude analysis failed (%s) — trying Gemini next.", exc)
+
+    # Fast Gemini REST API route
+    try:
+        result = _gemini_analyze(conversation_text)
+        score = _parse_score(result.get("risk_score", 0))
+        result["risk_score"] = score
+        result["risk_level"] = str(result.get("risk_level", _band(score))).strip()
+        result["red_flags_detected"] = list(result.get("red_flags_detected", []))
+        result["explanation"] = str(result.get("explanation", "")).strip()
+        result["recommended_action"] = str(
+            result.get("recommended_action", "Stay alert and verify identity before sharing details.")
+        ).strip()
+        if result["risk_level"] == "HIGH_RISK_SCAM" and "1930" not in result["recommended_action"]:
+            result["recommended_action"] += " Report at 1930 (cybercrime.gov.in)."
+        return result
+    except Exception as exc2:  # noqa: BLE001
+        log.warning("Gemini analysis failed (%s) — falling back to keyword engine.", exc2)
+        return _fallback_from_keywords(conversation_text, reason=str(exc2)[:120])
 
 
 def now_iso() -> str:

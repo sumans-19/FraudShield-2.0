@@ -8,6 +8,8 @@ import EntityListPage from './components/intel/EntityListPage';
 import EntityDetailPage from './components/intel/EntityDetailPage';
 import CurrencyDetector from './components/intel/CurrencyDetector';
 import { Login, Signup } from './components/auth/AuthShell';
+import ChatWidget from './components/channels/ChatWidget';
+import CitizenShieldDashboard from './components/channels/CitizenShieldDashboard';
 
 import { API_BASE } from './api.js';
 
@@ -104,18 +106,22 @@ export default function App() {
   }
 
   return (
-    <DashboardLayout
-      activeView={activeView}
-      setActiveView={setActiveView}
-      activeSection={activeSection}
-      setActiveSection={(s) => { setActiveSection(s); setSelectedEntity(null); }}
-      user={user}
-      onSignOut={handleSignOut}
-    >
-      {activeView === 'intel'    && renderIntel()}
-      {activeView === 'shield'   && <ScamShield />}
-      {activeView === 'geo'      && <GeospatialDashboard />}
-      {activeView === 'currency' && <CurrencyDetector />}
-    </DashboardLayout>
+    <>
+      <DashboardLayout
+        activeView={activeView}
+        setActiveView={setActiveView}
+        activeSection={activeSection}
+        setActiveSection={(s) => { setActiveSection(s); setSelectedEntity(null); }}
+        user={user}
+        onSignOut={handleSignOut}
+      >
+        {activeView === 'intel'          && renderIntel()}
+        {activeView === 'shield'         && <ScamShield />}
+        {activeView === 'geo'            && <GeospatialDashboard />}
+        {activeView === 'currency'       && <CurrencyDetector />}
+        {activeView === 'citizen-shield' && <CitizenShieldDashboard />}
+      </DashboardLayout>
+      <ChatWidget />
+    </>
   );
 }

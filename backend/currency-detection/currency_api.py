@@ -1,15 +1,11 @@
 """
-currency_api.py — FastAPI service for counterfeit currency detection.
+currency_api.py — FastAPI service for counterfeit currency detection using PyTorch.
 
   POST /api/currency/analyze   ← multipart image upload, returns verdict
   GET  /api/currency/health    ← service status
   GET  /api/currency/metrics   ← model performance numbers (for judges)
 
-Runs on port 8001 so the main FraudShield backend (8000) keeps working.
-
-If `currency_detector.h5` is missing the service falls back to a deterministic
-heuristic + a synthetic edge-based heatmap so the entire UI works in demo
-mode (e.g. on the hackathon stage before training has completed).
+Runs on port 8001 so the main FraudShield backend (8002) keeps working.
 """
 
 from __future__ import annotations
@@ -29,10 +25,12 @@ import cv2
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
+import torch
+
+from train_model import CurrencyCNN, MODEL_PT, METRICS_JSON
+from gradcam import generate_gradcam
 
 # --- constants --------------------------------------------------------
-MODEL_H5      = Path("currency_detector.h5")
-METRICS_JSON  = Path("model_metrics.json")
 IMG_SIZE      = 224
 MAX_BYTES     = 10 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/jpg", "image/webp", "image/bmp"}
@@ -46,7 +44,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# privacy: never persist uploads
 app.router.headers = []  # ensure no X-Forwarded-Server etc leak
 
 # counters
@@ -64,21 +61,23 @@ _model_metrics = {}
 
 
 def _load_model():
-    """Try to load the trained model. If anything fails, demo mode is used."""
+    """Try to load the trained PyTorch model."""
     global _model, _optimal_threshold, _model_metrics
-    if not MODEL_H5.exists():
-        print(f"[currency] {MODEL_H5} not found — using DEMO MODE (heuristic).")
+    if not MODEL_PT.exists():
+        print(f"[currency] {MODEL_PT} not found — using DEMO MODE (heuristic).")
         return
     try:
-        os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
-        import tensorflow as tf
-        _model = tf.keras.models.load_model(str(MODEL_H5))
+        model = CurrencyCNN()
+        # load state dict
+        model.load_state_dict(torch.load(MODEL_PT))
+        model.eval()
+        _model = model
         _state["model_loaded"] = True
-        _state["model_path"] = str(MODEL_H5.resolve())
+        _state["model_path"] = str(MODEL_PT.resolve())
         if METRICS_JSON.exists():
             _model_metrics = json.loads(METRICS_JSON.read_text())
             _optimal_threshold = float(_model_metrics.get("optimal_threshold", 0.55))
-        print(f"[currency] Model loaded from {MODEL_H5} (threshold={_optimal_threshold:.3f})")
+        print(f"[currency] PyTorch Model loaded from {MODEL_PT} (threshold={_optimal_threshold:.3f})")
     except Exception as e:
         print(f"[currency] Model load failed: {e} — falling back to DEMO MODE.")
         _model = None
@@ -107,64 +106,37 @@ def _preprocess(img_bgr):
 
 # --- demo mode heuristic ---------------------------------------------
 def _demo_score(img_bgr):
-    """Heuristic "genuine probability" for demo mode (no trained model).
-
-    Real Indian currency notes have a very specific visual signature, so
-    we look for it:
-
-      1. Aspect ratio — ₹500/2000 notes are 2.18:1 (65×157 mm)
-      2. Edge density — notes have lots of fine print, so high edge density
-      3. Color uniformity — large flat regions (one per colour) with sharp
-         boundaries between them
-      4. Saturation — notes are saturated but not vivid (printing ink)
-      5. Hash of first 32 bytes — small deterministic offset so the same
-         image always gets the same score
-
-    Random photos (faces, scenery, screens) tick fewer boxes and land in
-    the 0.10-0.30 range.  Real-style notes (the synthetic "Try sample"
-    image, and the genuine notes the user might photograph) tick all
-    five and land in 0.80-0.95.
-    """
     h, w = img_bgr.shape[:2]
     if h < 50 or w < 50:
         return 0.05
 
-    score = 0.20   # base — anything could be "real" without strong evidence
+    score = 0.20   # base
 
-    # 1. Aspect ratio — real notes are ~2.18:1 (or rotated 1:2.18 = 0.46)
     ar = w / h
-    ar_score = 1.0 - min(1.0, abs(ar - 2.18) / 1.5)   # full marks at 2.18, falls off
+    ar_score = 1.0 - min(1.0, abs(ar - 2.18) / 1.5)
     score += ar_score * 0.20
-    # Penalty for square / very-wide images (faces, screens)
     if 0.7 < ar < 1.4 or ar > 4.0 or ar < 0.25:
         score -= 0.25
 
-    # 2. Edge density — fine print + serial numbers = lots of small edges
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(gray, 80, 180)
     edge_density = float((edges > 0).mean())
-    # Genuine notes have ~0.10-0.25 edge density. Faces have ~0.05-0.10.
     if 0.08 < edge_density < 0.40:
         score += 0.15
     elif edge_density < 0.04:
         score -= 0.15
 
-    # 3. Color uniformity within regions (printed note = sharp color blocks)
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     sat = float(hsv[:, :, 1].mean()) / 255.0
-    # Notes are saturated (0.3-0.6). Faces/photos vary wildly (0.2-0.8).
     if 0.25 < sat < 0.7:
         score += 0.10
 
-    # 4. Brightness range (notes are well-lit, not super-bright or dark)
     brightness = float(gray.mean()) / 255.0
     if 0.30 < brightness < 0.85:
         score += 0.10
     else:
         score -= 0.10
 
-    # 5. Deterministic offset (so the same image always returns the same
-    #    score — useful for demo reproducibility)
     raw = img_bgr.tobytes()[:32]
     h_bytes = hashlib.sha256(raw).digest()
     bias = (h_bytes[0] / 255.0 - 0.5) * 0.08
@@ -174,12 +146,14 @@ def _demo_score(img_bgr):
 
 
 # --- gradcam helper ---------------------------------------------------
-def _gradcam(img_rgb_uint8):
+def _gradcam(model, img_rgb_disp):
     try:
-        from gradcam import _fallback_heatmap
-        # pretend the model is a 1xIMG_SIZE input — _fallback_heatmap is model-free
-        arr = (img_rgb_uint8.astype(np.float32) / 255.0)
-        heatmap, overlay_b64, bbox = _fallback_heatmap(arr)
+        if model is not None:
+            heatmap, overlay_b64, bbox = generate_gradcam(model, img_rgb_disp)
+        else:
+            from gradcam import _fallback_heatmap
+            arr = (img_rgb_disp.astype(np.float32) / 255.0)
+            heatmap, overlay_b64, bbox = _fallback_heatmap(arr)
         return heatmap, overlay_b64, bbox
     except Exception as e:
         print("[currency] gradcam failed:", e)
@@ -213,7 +187,10 @@ async def analyze(file: UploadFile = File(...)):
 
     # 3. run model OR heuristic
     if _model is not None:
-        prob = float(_model.predict(x, verbose=0).flatten()[0])
+        with torch.no_grad():
+            # x shape: [1, 224, 224, 3], transpose to [1, 3, 224, 224]
+            tensor_x = torch.tensor(x.transpose((0, 3, 1, 2)), dtype=torch.float32)
+            prob = float(_model(tensor_x).squeeze(1).numpy()[0])
     else:
         prob = _demo_score(img_bgr)
 
@@ -221,7 +198,7 @@ async def analyze(file: UploadFile = File(...)):
     verdict, risk, recommendation, sec_thread = _verdict(prob, _optimal_threshold)
 
     # 5. gradcam
-    heatmap, overlay_b64, bbox = _gradcam(img_rgb_disp)
+    heatmap, overlay_b64, bbox = _gradcam(_model, img_rgb_disp)
 
     # 6. details heuristic
     color_std = float(img_bgr.std())
@@ -250,7 +227,6 @@ async def analyze(file: UploadFile = File(...)):
         "disclaimer":          "This is a screening aid only. Suspected counterfeits should be verified by RBI-authorized methods.",
     }
 
-    # 8. privacy: never save the upload
     return resp
 
 
@@ -269,11 +245,10 @@ def health():
 
 @app.get("/api/currency/metrics")
 def metrics():
-    """Returns model_metrics.json if present, else the demo-mode notice."""
     if not METRICS_JSON.exists():
         return {
             "ok": False,
-            "message": "model_metrics.json not found — train the model first (python train_model.py). Showing demo metrics instead.",
+            "message": "model_metrics.json not found — train the model first (python train_model.py).",
             "demo": {
                 "accuracy":  None, "precision": None, "recall": None,
                 "auc_roc":   None, "optimal_threshold": _optimal_threshold,
@@ -283,7 +258,6 @@ def metrics():
     return {"ok": True, "metrics": _model_metrics}
 
 
-# convenience for the main backend (8000) to proxy to this service.
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("currency_api:app", host="127.0.0.1", port=8001, reload=True)
