@@ -163,25 +163,6 @@ export default function Sidebar({ activeView, setActiveView, activeSection, setA
           </div>
         )}
 
-        <div
-          className="rounded-2xl p-4 border border-white/10 bg-black"
-        >
-          <div className="flex items-center gap-2 mb-2">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-light opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-accent-light"></span>
-            </span>
-            <p className="text-[11px] uppercase font-bold tracking-widest text-accent-light">Live</p>
-          </div>
-          <p className="text-[12px] text-muted leading-relaxed">
-            Real-time ingestion engine streaming
-            <span className="text-white font-semibold"> scam reports</span> across India.
-          </p>
-          <div className="mt-3 pt-3 border-t border-white/10 flex items-center gap-1.5">
-            <Radio size={12} className="text-accent-light" />
-            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">v3.0 · build 0713</span>
-          </div>
-        </div>
       </div>
     </motion.aside>
   );

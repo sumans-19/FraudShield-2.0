@@ -1,15 +1,18 @@
 """
-currency_api.py — FastAPI service for counterfeit currency detection.
+currency_api.py — FastAPI service for counterfeit currency detection (v3 — Fixed)
 
   POST /api/currency/analyze   ← multipart image upload, returns verdict
   GET  /api/currency/health    ← service status
-  GET  /api/currency/metrics   ← model performance numbers (for judges)
+  GET  /api/currency/metrics   ← model performance numbers
 
-Runs on port 8001 so the main FraudShield backend (8000) keeps working.
+Runs on port 8001.
 
-If `currency_detector.h5` is missing the service falls back to a deterministic
-heuristic + a synthetic edge-based heatmap so the entire UI works in demo
-mode (e.g. on the hackathon stage before training has completed).
+Key fixes in v3:
+  - Correct MobileNetV2 preprocessing: (pixel / 127.5) - 1.0  → [-1, 1]
+  - GradCAM now uses model.inputs → [conv_out, model.output] approach that
+    works reliably in Keras 3 without triggering Functional.call() errors
+  - Visual overlay unscales [-1,1] back to [0,255] before blending
+  - Threshold range guard: only uses stored threshold if in [0.25, 0.75]
 """
 
 from __future__ import annotations
@@ -30,15 +33,18 @@ from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 
-# --- constants --------------------------------------------------------
-MODEL_H5      = Path("currency_detector.h5")
-METRICS_JSON  = Path("model_metrics.json")
-IMG_SIZE      = 224
-MAX_BYTES     = 10 * 1024 * 1024
+import classical_verifier
+
+# --- constants ---------------------------------------------------------------
+BASE_DIR     = Path(__file__).parent
+MODEL_KERAS  = BASE_DIR / "currency_detector.keras"
+METRICS_JSON = BASE_DIR / "model_metrics.json"
+IMG_SIZE     = 224
+MAX_BYTES    = 10 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/jpg", "image/webp", "image/bmp"}
 
-# --- service state ----------------------------------------------------
-app = FastAPI(title="FraudShield Currency API", version="1.0.0")
+# --- app setup ---------------------------------------------------------------
+app = FastAPI(title="FraudShield Currency API", version="3.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -46,10 +52,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# privacy: never persist uploads
-app.router.headers = []  # ensure no X-Forwarded-Server etc leak
 
-# counters
 _state = {
     "model_loaded": False,
     "model_path": None,
@@ -57,201 +60,307 @@ _state = {
     "started_at": datetime.now(timezone.utc).isoformat(),
 }
 
-# --- model loading (lazy) -------------------------------------------
-_model = None
-_optimal_threshold = 0.55
-_model_metrics = {}
+_model             = None
+_optimal_threshold = 0.5   # safe default; overridden by model_metrics.json
+_model_metrics     = {}
+_tf                = None   # cached tensorflow module
 
 
+# --- model loading -----------------------------------------------------------
 def _load_model():
-    """Try to load the trained model. If anything fails, demo mode is used."""
-    global _model, _optimal_threshold, _model_metrics
-    if not MODEL_H5.exists():
-        print(f"[currency] {MODEL_H5} not found — using DEMO MODE (heuristic).")
+    global _model, _optimal_threshold, _model_metrics, _tf
+    if not MODEL_KERAS.exists():
+        print(f"[currency] {MODEL_KERAS} not found — DEMO MODE (heuristic).")
         return
     try:
         os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
         import tensorflow as tf
-        _model = tf.keras.models.load_model(str(MODEL_H5))
+        _tf = tf
+        _model = tf.keras.models.load_model(str(MODEL_KERAS))
         _state["model_loaded"] = True
-        _state["model_path"] = str(MODEL_H5.resolve())
+        _state["model_path"]   = str(MODEL_KERAS.resolve())
+
         if METRICS_JSON.exists():
             _model_metrics = json.loads(METRICS_JSON.read_text())
-            _optimal_threshold = float(_model_metrics.get("optimal_threshold", 0.55))
-        print(f"[currency] Model loaded from {MODEL_H5} (threshold={_optimal_threshold:.3f})")
+            stored_th = float(_model_metrics.get("optimal_threshold", 0.5))
+            # Only use stored threshold if it falls in a sensible range
+            if 0.25 <= stored_th <= 0.75:
+                _optimal_threshold = stored_th
+                print(f"[currency] Loaded threshold from metrics: {stored_th:.4f}")
+            else:
+                print(f"[currency] Stored threshold {stored_th:.4f} outside [0.25,0.75] — using 0.5")
+                _optimal_threshold = 0.5
+
+        print(f"[currency] Model loaded OK  (threshold={_optimal_threshold:.4f})")
     except Exception as e:
         print(f"[currency] Model load failed: {e} — falling back to DEMO MODE.")
         _model = None
+        _state["model_loaded"] = False
 
 
 @app.on_event("startup")
 def _startup():
     _load_model()
+    classical_verifier.preload_templates()
 
 
-# --- preprocessing ----------------------------------------------------
-def _read_image(raw: bytes):
+# --- image helpers -----------------------------------------------------------
+def _read_image(raw: bytes) -> np.ndarray:
     arr = np.frombuffer(raw, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
         raise HTTPException(status_code=400, detail="Image could not be decoded.")
-    return img
+    return img   # BGR uint8
 
 
-def _preprocess(img_bgr):
+def _preprocess(img_bgr: np.ndarray):
+    """Return (rgb_uint8_224, model_input_float32)."""
     img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-    img_resized = cv2.resize(img_rgb, (IMG_SIZE, IMG_SIZE))
-    arr = img_resized.astype(np.float32) / 255.0
-    return img_resized, np.expand_dims(arr, axis=0)
+    img_224 = cv2.resize(img_rgb, (IMG_SIZE, IMG_SIZE), interpolation=cv2.INTER_AREA)
+    # MobileNetV2 expects [-1, 1]
+    x = (img_224.astype(np.float32) / 127.5) - 1.0
+    return img_224, np.expand_dims(x, axis=0)
 
 
-# --- demo mode heuristic ---------------------------------------------
-def _demo_score(img_bgr):
-    """Heuristic "genuine probability" for demo mode (no trained model).
+def _img_to_b64(img_uint8_rgb: np.ndarray) -> str:
+    """Encode a uint8 RGB image as base64 PNG."""
+    ok, buf = cv2.imencode(".png", cv2.cvtColor(img_uint8_rgb, cv2.COLOR_RGB2BGR))
+    if not ok:
+        return ""
+    return base64.b64encode(buf.tobytes()).decode("ascii")
 
-    Real Indian currency notes have a very specific visual signature, so
-    we look for it:
 
-      1. Aspect ratio — ₹500/2000 notes are 2.18:1 (65×157 mm)
-      2. Edge density — notes have lots of fine print, so high edge density
-      3. Color uniformity — large flat regions (one per colour) with sharp
-         boundaries between them
-      4. Saturation — notes are saturated but not vivid (printing ink)
-      5. Hash of first 32 bytes — small deterministic offset so the same
-         image always gets the same score
-
-    Random photos (faces, scenery, screens) tick fewer boxes and land in
-    the 0.10-0.30 range.  Real-style notes (the synthetic "Try sample"
-    image, and the genuine notes the user might photograph) tick all
-    five and land in 0.80-0.95.
+# --- GradCAM -----------------------------------------------------------------
+def _run_gradcam(x: np.ndarray, img_224_rgb: np.ndarray):
     """
+    Compute GradCAM heatmap and return (overlay_b64, bbox).
+
+    x            : 1×224×224×3 float32 [-1, 1]  (model input)
+    img_224_rgb  : 224×224×3 uint8 RGB           (original, for visual blending)
+    """
+    if _model is None or _tf is None:
+        return _fallback_gradcam(img_224_rgb)
+
+    tf = _tf
+    try:
+        # Find the last Conv layer inside the MobileNetV2 submodel
+        base = None
+        for layer in _model.layers:
+            if hasattr(layer, "layers") and len(layer.layers) > 50:
+                base = layer
+                break
+
+        target_layer = None
+        if base is not None:
+            for layer in reversed(base.layers):
+                if isinstance(layer, tf.keras.layers.Conv2D):
+                    target_layer = layer
+                    break
+
+        if target_layer is None:
+            return _fallback_gradcam(img_224_rgb)
+
+        # Build a model: model.input → [target_conv.output, model.output]
+        grad_model = tf.keras.models.Model(
+            inputs=_model.inputs,
+            outputs=[target_layer.output, _model.output],
+        )
+
+        img_tensor = tf.cast(x, tf.float32)
+        with tf.GradientTape() as tape:
+            conv_out, preds = grad_model(img_tensor, training=False)
+            tape.watch(conv_out)
+            loss = preds[:, 0]
+
+        grads = tape.gradient(loss, conv_out)
+        if grads is None:
+            return _fallback_gradcam(img_224_rgb)
+
+        pooled  = tf.reduce_mean(grads, axis=(0, 1, 2)).numpy()
+        conv_np = conv_out.numpy()[0]
+
+        heatmap = np.maximum(conv_np @ pooled, 0)
+        if heatmap.max() < 1e-8:
+            return _fallback_gradcam(img_224_rgb)
+
+        heatmap /= heatmap.max()
+        heatmap   = cv2.resize(heatmap, (IMG_SIZE, IMG_SIZE))
+        heatmap_u8 = np.uint8(255 * heatmap)
+
+        # Bounding box of highest-activation region
+        thresh = np.where(heatmap_u8 > int(0.55 * heatmap_u8.max()), 255, 0).astype(np.uint8)
+        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        bbox = [0, 0, 0, 0]
+        if contours:
+            cx, cy, cw, ch = cv2.boundingRect(max(contours, key=cv2.contourArea))
+            bbox = [int(cx), int(cy), int(cx + cw), int(cy + ch)]
+
+        overlay = _blend_heatmap(img_224_rgb, heatmap_u8)
+        return overlay, bbox
+
+    except Exception as e:
+        print(f"[currency] GradCAM failed: {e!r}")
+        return _fallback_gradcam(img_224_rgb)
+
+
+def _fallback_gradcam(img_224_rgb: np.ndarray):
+    """Edge-based synthetic heatmap (used in demo mode or on GradCAM failure)."""
+    gray = cv2.cvtColor(img_224_rgb, cv2.COLOR_RGB2GRAY)
+    gx   = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy   = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag  = np.sqrt(gx ** 2 + gy ** 2)
+    hm   = mag / (mag.max() + 1e-8)
+    hm   = cv2.GaussianBlur(hm, (15, 15), 0)
+    hm_u8 = np.uint8(255 * hm)
+
+    thresh = np.where(hm_u8 > int(0.55 * hm_u8.max()), 255, 0).astype(np.uint8)
+    contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    bbox = [0, 0, 0, 0]
+    if contours:
+        cx, cy, cw, ch = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        bbox = [int(cx), int(cy), int(cx + cw), int(cy + ch)]
+
+    overlay = _blend_heatmap(img_224_rgb, hm_u8)
+    return overlay, bbox
+
+
+def _blend_heatmap(img_rgb: np.ndarray, heatmap_u8: np.ndarray) -> str:
+    """Blend heatmap over image and return base64-encoded PNG."""
+    img_bgr     = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
+    heat_color  = cv2.applyColorMap(heatmap_u8, cv2.COLORMAP_JET)
+    blended     = cv2.addWeighted(img_bgr, 0.6, heat_color, 0.4, 0)
+    h, w        = blended.shape[:2]
+    cv2.rectangle(blended, (0, 0), (w - 1, h - 1), (255, 255, 255), 1)
+    ok, buf = cv2.imencode(".png", blended)
+    if not ok:
+        return ""
+    return base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+# --- demo heuristic (no model) -----------------------------------------------
+def _demo_score(img_bgr: np.ndarray) -> float:
     h, w = img_bgr.shape[:2]
     if h < 50 or w < 50:
         return 0.05
 
-    score = 0.20   # base — anything could be "real" without strong evidence
+    score = 0.20
 
-    # 1. Aspect ratio — real notes are ~2.18:1 (or rotated 1:2.18 = 0.46)
+    # Aspect ratio — real Indian notes ~2.18:1
     ar = w / h
-    ar_score = 1.0 - min(1.0, abs(ar - 2.18) / 1.5)   # full marks at 2.18, falls off
+    ar_score = 1.0 - min(1.0, abs(ar - 2.18) / 1.5)
     score += ar_score * 0.20
-    # Penalty for square / very-wide images (faces, screens)
-    if 0.7 < ar < 1.4 or ar > 4.0 or ar < 0.25:
+    if ar < 0.25 or ar > 4.0 or 0.7 < ar < 1.4:
         score -= 0.25
 
-    # 2. Edge density — fine print + serial numbers = lots of small edges
+    # Edge density
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(gray, 80, 180)
     edge_density = float((edges > 0).mean())
-    # Genuine notes have ~0.10-0.25 edge density. Faces have ~0.05-0.10.
     if 0.08 < edge_density < 0.40:
         score += 0.15
     elif edge_density < 0.04:
         score -= 0.15
 
-    # 3. Color uniformity within regions (printed note = sharp color blocks)
+    # Saturation
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     sat = float(hsv[:, :, 1].mean()) / 255.0
-    # Notes are saturated (0.3-0.6). Faces/photos vary wildly (0.2-0.8).
     if 0.25 < sat < 0.7:
         score += 0.10
 
-    # 4. Brightness range (notes are well-lit, not super-bright or dark)
+    # Brightness
     brightness = float(gray.mean()) / 255.0
-    if 0.30 < brightness < 0.85:
-        score += 0.10
-    else:
-        score -= 0.10
+    score += 0.10 if 0.30 < brightness < 0.85 else -0.10
 
-    # 5. Deterministic offset (so the same image always returns the same
-    #    score — useful for demo reproducibility)
-    raw = img_bgr.tobytes()[:32]
-    h_bytes = hashlib.sha256(raw).digest()
-    bias = (h_bytes[0] / 255.0 - 0.5) * 0.08
+    # Small deterministic jitter
+    bias = (hashlib.sha256(img_bgr.tobytes()[:32]).digest()[0] / 255.0 - 0.5) * 0.08
     score += bias
 
     return float(max(0.02, min(0.98, score)))
 
 
-# --- gradcam helper ---------------------------------------------------
-def _gradcam(img_rgb_uint8):
-    try:
-        from gradcam import _fallback_heatmap
-        # pretend the model is a 1xIMG_SIZE input — _fallback_heatmap is model-free
-        arr = (img_rgb_uint8.astype(np.float32) / 255.0)
-        heatmap, overlay_b64, bbox = _fallback_heatmap(arr)
-        return heatmap, overlay_b64, bbox
-    except Exception as e:
-        print("[currency] gradcam failed:", e)
-        return None, "", [0, 0, 0, 0]
+# --- verdict logic -----------------------------------------------------------
+def _verdict(prob: float, threshold: float):
+    if prob >= threshold:
+        return "GENUINE", "LOW", "Accept"
+    if prob >= threshold * 0.60:
+        return "SUSPICIOUS", "MEDIUM", "Flag for inspection"
+    return "COUNTERFEIT", "HIGH", "Reject"
 
 
-# --- verdict logic ----------------------------------------------------
-def _verdict(prob_genuine: float, threshold: float):
-    if prob_genuine >= threshold:
-        return "GENUINE", "LOW",     "Accept",            "normal"
-    if prob_genuine >= 0.40:
-        return "SUSPICIOUS", "MEDIUM", "Flag for inspection", "suspicious"
-    return "COUNTERFEIT", "HIGH",    "Reject",            "suspicious"
-
-
-# --- main endpoint ----------------------------------------------------
+# --- main endpoint -----------------------------------------------------------
 @app.post("/api/currency/analyze")
 async def analyze(file: UploadFile = File(...)):
     t0 = time.time()
 
-    # 1. validate
+    # Validate
     if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type: {file.content_type}")
+        raise HTTPException(status_code=400,
+                            detail=f"Unsupported file type: {file.content_type}")
     raw = await file.read()
     if len(raw) > MAX_BYTES:
-        raise HTTPException(status_code=400, detail=f"Image larger than 10 MB.")
+        raise HTTPException(status_code=400, detail="Image larger than 10 MB.")
 
-    # 2. decode + preprocess
-    img_bgr = _read_image(raw)
-    img_rgb_disp, x = _preprocess(img_bgr)
+    # Decode + preprocess
+    img_bgr    = _read_image(raw)
+    img_224    , x = _preprocess(img_bgr)   # img_224 is uint8 RGB 224×224
 
-    # 3. run model OR heuristic
+    # Inference
     if _model is not None:
         prob = float(_model.predict(x, verbose=0).flatten()[0])
+        overlay_b64, bbox = _run_gradcam(x, img_224)
     else:
         prob = _demo_score(img_bgr)
+        overlay_b64, bbox = _fallback_gradcam(img_224)
 
-    # 4. apply threshold
-    verdict, risk, recommendation, sec_thread = _verdict(prob, _optimal_threshold)
+    # Captured note thumbnail (base64)
+    captured_b64 = _img_to_b64(img_224)
 
-    # 5. gradcam
-    heatmap, overlay_b64, bbox = _gradcam(img_rgb_disp)
+    # Hybrid Verdict Logic
+    # 1. Classical Verifier (Deep CV)
+    cv_result = classical_verifier.verify_note(raw)
+    
+    # 2. CNN CNN
+    cnn_verdict, risk, recommendation = _verdict(prob, _optimal_threshold)
 
-    # 6. details heuristic
-    color_std = float(img_bgr.std())
+    # 3. Combine
+    final_verdict = cnn_verdict
+    
+    # If the CNN says it's real but the classical CV finds it structurally invalid (missing features)
+    if final_verdict in ["GENUINE", "SUSPICIOUS"] and cv_result.get("is_structurally_valid") is False:
+        final_verdict = "COUNTERFEIT"
+        risk = "HIGH"
+        recommendation = "Reject (Failed structural template verification)"
+
+    # Print quality heuristic
+    color_std     = float(img_bgr.std())
     print_quality = "high" if color_std > 50 else ("medium" if color_std > 25 else "low")
 
-    # 7. build response
     elapsed = int((time.time() - t0) * 1000)
     _state["session_analyses"] += 1
 
-    resp = {
-        "verdict":            verdict,
-        "confidence":         round(prob * 100, 1),
+    return {
+        "verdict":             final_verdict,
+        "confidence":          round(prob * 100, 1),
         "probability_genuine": round(prob, 4),
-        "risk_level":         risk,
-        "suspicious_regions": [bbox] if any(bbox) else [],
-        "gradcam_image":      overlay_b64,
+        "risk_level":          risk,
+        "suspicious_regions":  [bbox] if any(bbox) else [],
+        "gradcam_image":       overlay_b64,
+        "captured_image":      captured_b64,
         "analysis_details": {
-            "security_thread_region": sec_thread,
-            "print_quality":          print_quality,
-            "recommendation":         recommendation,
+            "print_quality":  print_quality,
+            "recommendation": recommendation,
+            "classical_verification": cv_result
         },
-        "processing_time_ms":  elapsed,
-        "analyzed_at":         datetime.now(timezone.utc).isoformat(),
-        "model_version":       "1.0.0",
-        "model_loaded":        _state["model_loaded"],
-        "disclaimer":          "This is a screening aid only. Suspected counterfeits should be verified by RBI-authorized methods.",
+        "processing_time_ms": elapsed,
+        "analyzed_at":        datetime.now(timezone.utc).isoformat(),
+        "model_version":      "3.0.0",
+        "model_loaded":       _state["model_loaded"],
+        "threshold_used":     _optimal_threshold,
+        "disclaimer": (
+            "This is a screening aid only. "
+            "Suspected counterfeits should be verified by RBI-authorized methods."
+        ),
     }
-
-    # 8. privacy: never save the upload
-    return resp
 
 
 @app.get("/api/currency/health")
@@ -263,27 +372,20 @@ def health():
         "session_analyses": _state["session_analyses"],
         "started_at":       _state["started_at"],
         "threshold":        _optimal_threshold,
-        "version":          "1.0.0",
+        "version":          "3.0.0",
     }
 
 
 @app.get("/api/currency/metrics")
 def metrics():
-    """Returns model_metrics.json if present, else the demo-mode notice."""
     if not METRICS_JSON.exists():
         return {
             "ok": False,
-            "message": "model_metrics.json not found — train the model first (python train_model.py). Showing demo metrics instead.",
-            "demo": {
-                "accuracy":  None, "precision": None, "recall": None,
-                "auc_roc":   None, "optimal_threshold": _optimal_threshold,
-                "confusion_matrix": [[0, 0], [0, 0]],
-            },
+            "message": "model_metrics.json not found — run python train_model.py first.",
         }
     return {"ok": True, "metrics": _model_metrics}
 
 
-# convenience for the main backend (8000) to proxy to this service.
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("currency_api:app", host="127.0.0.1", port=8001, reload=True)

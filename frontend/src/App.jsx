@@ -22,6 +22,45 @@ const ENTITY_TYPE_BY_SECTION = {
   scammers: 'scammer_number',
 };
 
+import { motion, AnimatePresence } from 'framer-motion';
+
+function BootSequence({ onComplete }) {
+  const [text, setText] = useState('');
+  const fullText = "INITIALIZING FRAUDSHIELD OS...\nESTABLISHING SECURE CONNECTION...\nLOADING NEURAL MODELS...\nACCESS GRANTED.";
+
+  useEffect(() => {
+    let iter = 0;
+    const interval = setInterval(() => {
+      setText(fullText.slice(0, iter));
+      iter += 2;
+      if (iter > fullText.length + 10) {
+        clearInterval(interval);
+        setTimeout(onComplete, 400);
+      }
+    }, 30);
+    return () => clearInterval(interval);
+  }, [onComplete]);
+
+  return (
+    <motion.div 
+      key="boot"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, scale: 1.05, filter: 'blur(8px)' }}
+      transition={{ duration: 0.4 }}
+      className="fixed inset-0 bg-black z-50 flex flex-col items-center justify-center overflow-hidden"
+    >
+      {/* Subtle background glow */}
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.1),transparent_50%)] pointer-events-none" />
+      
+      <div className="text-[#10B981] font-mono text-[13px] sm:text-[15px] whitespace-pre-wrap text-center tracking-widest leading-loose drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]">
+        {text}
+        <span className="animate-pulse">_</span>
+      </div>
+    </motion.div>
+  );
+}
+
 export default function App() {
   const [activeView, setActiveView]     = useState('intel');
   const [activeSection, setActiveSection] = useState('overview');
@@ -32,6 +71,7 @@ export default function App() {
   const [token, setToken]       = useState(null);
   const [authBackend, setAuthBackend] = useState(null);
   const [hydrating, setHydrating] = useState(true);
+  const [booting, setBooting]   = useState(true);
 
   useEffect(() => {
     try {
@@ -68,9 +108,7 @@ export default function App() {
     setAuthView('login');
   };
 
-  // Render the right content for the current "intel" section
   const renderIntel = () => {
-    // If a specific entity is selected, show the detail page
     if (selectedEntity) {
       return (
         <EntityDetailPage
@@ -80,7 +118,6 @@ export default function App() {
         />
       );
     }
-    // Sub-section listing pages
     if (activeSection && ENTITY_TYPE_BY_SECTION[activeSection]) {
       return (
         <EntityListPage
@@ -90,32 +127,51 @@ export default function App() {
         />
       );
     }
-    // Default: the layered network graph
     return <FraudNetworkGraph />;
   };
 
   if (hydrating) return null;
 
-  if (!user || !token) {
-    if (authView === 'login') {
-      return <Login onAuth={handleAuth} onSwitchToSignup={() => setAuthView('signup')} />;
-    }
-    return <Signup onAuth={handleAuth} onSwitchToLogin={() => setAuthView('login')} />;
-  }
-
   return (
-    <DashboardLayout
-      activeView={activeView}
-      setActiveView={setActiveView}
-      activeSection={activeSection}
-      setActiveSection={(s) => { setActiveSection(s); setSelectedEntity(null); }}
-      user={user}
-      onSignOut={handleSignOut}
-    >
-      {activeView === 'intel'    && renderIntel()}
-      {activeView === 'shield'   && <ScamShield />}
-      {activeView === 'geo'      && <GeospatialDashboard />}
-      {activeView === 'currency' && <CurrencyDetector />}
-    </DashboardLayout>
+    <AnimatePresence mode="wait">
+      {booting ? (
+        <BootSequence onComplete={() => setBooting(false)} />
+      ) : (!user || !token) ? (
+        <motion.div 
+          key="auth" 
+          initial={{ opacity: 0, filter: 'blur(10px)', scale: 1.02 }} 
+          animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }} 
+          exit={{ opacity: 0, filter: 'blur(8px)', scale: 0.98 }}
+          transition={{ duration: 0.5, ease: "easeOut" }}
+          className="h-full w-full"
+        >
+          {authView === 'login' 
+            ? <Login onAuth={handleAuth} onSwitchToSignup={() => setAuthView('signup')} />
+            : <Signup onAuth={handleAuth} onSwitchToLogin={() => setAuthView('login')} />}
+        </motion.div>
+      ) : (
+        <motion.div 
+          key="app" 
+          initial={{ opacity: 0, filter: 'blur(12px)', scale: 0.96 }} 
+          animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }} 
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1], delay: 0.1 }}
+          className="h-full w-full"
+        >
+          <DashboardLayout
+            activeView={activeView}
+            setActiveView={setActiveView}
+            activeSection={activeSection}
+            setActiveSection={(s) => { setActiveSection(s); setSelectedEntity(null); }}
+            user={user}
+            onSignOut={handleSignOut}
+          >
+            {activeView === 'intel'    && renderIntel()}
+            {activeView === 'shield'   && <ScamShield />}
+            {activeView === 'geo'      && <GeospatialDashboard />}
+            {activeView === 'currency' && <CurrencyDetector />}
+          </DashboardLayout>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

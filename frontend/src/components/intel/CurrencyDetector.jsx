@@ -4,27 +4,27 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Camera, Upload, ShieldCheck, ShieldAlert, AlertTriangle, X, Send,
   ScanLine, RefreshCw, Activity, Clock, Link as LinkIcon, FileWarning,
-  CheckCircle2, Loader2, Image as ImageIcon, Eye, EyeOff,
+  CheckCircle2, Loader2, Image as ImageIcon, Eye, EyeOff, ChevronDown,
 } from 'lucide-react';
 
 import { API_BASE } from '../../api.js';
 
 const VERDICT_META = {
-  GENUINE:     { label: 'Genuine',         color: '#22C55E', bg: 'rgba(34,197,94,0.15)',  ring: 'rgba(34,197,94,0.50)' },
-  SUSPICIOUS:  { label: 'Suspicious',      color: '#F59E0B', bg: 'rgba(245,158,11,0.15)', ring: 'rgba(245,158,11,0.50)' },
-  COUNTERFEIT: { label: 'Counterfeit',     color: '#EF4444', bg: 'rgba(239,68,68,0.15)',  ring: 'rgba(239,68,68,0.50)' },
+  GENUINE:     { label: 'Genuine',         color: 'var(--color-success)', bg: 'rgba(16, 185, 129, 0.1)',  ring: 'rgba(16, 185, 129, 0.4)' },
+  SUSPICIOUS:  { label: 'Suspicious',      color: 'var(--color-warning)', bg: 'rgba(52, 211, 153, 0.1)', ring: 'rgba(52, 211, 153, 0.4)' },
+  COUNTERFEIT: { label: 'Counterfeit',     color: 'var(--color-error)', bg: 'rgba(4, 120, 87, 0.1)',  ring: 'rgba(4, 120, 87, 0.4)' },
 };
 
 const RISK_META = {
-  LOW:    { label: 'Low Risk',    color: '#22C55E' },
-  MEDIUM: { label: 'Medium Risk', color: '#F59E0B' },
-  HIGH:   { label: 'High Risk',   color: '#EF4444' },
+  LOW:    { label: 'Low Risk',    color: 'var(--color-success)' },
+  MEDIUM: { label: 'Medium Risk', color: 'var(--color-warning)' },
+  HIGH:   { label: 'High Risk',   color: 'var(--color-error)' },
 };
 
 const REC_META = {
-  'Accept':              { color: '#22C55E', Icon: CheckCircle2 },
-  'Flag for inspection': { color: '#F59E0B', Icon: AlertTriangle },
-  'Reject':              { color: '#EF4444', Icon: ShieldAlert },
+  'Accept':              { color: 'var(--color-success)', Icon: CheckCircle2 },
+  'Flag for inspection': { color: 'var(--color-warning)', Icon: AlertTriangle },
+  'Reject':              { color: 'var(--color-error)', Icon: ShieldAlert },
 };
 
 function StatusPill({ tone = 'cyan' }) {
@@ -62,8 +62,7 @@ function ModeToggle({ mode, onChange }) {
 }
 
 // ---------------- circular confidence gauge ---------------------------------
-function ConfidenceGauge({ value, color }) {
-  const size = 130, stroke = 10;
+function ConfidenceGauge({ value, color, size = 130, stroke = 10 }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const offset = c - (Math.max(0, Math.min(100, value)) / 100) * c;
@@ -240,6 +239,7 @@ export default function CurrencyDetector() {
   const [error, setError] = useState(null);
   const [health, setHealth] = useState(null);
   const [toast, setToast] = useState(null);
+  const [showSampleMenu, setShowSampleMenu] = useState(false);
 
   useEffect(() => {
     axios.get(`${API_BASE}/currency/health`).then((r) => setHealth(r.data)).catch(() => setHealth({ ok: false }));
@@ -252,12 +252,12 @@ export default function CurrencyDetector() {
     setPreview(URL.createObjectURL(f));
   };
 
-  const analyze = async () => {
-    if (!file) return;
+  const analyze = async (fileToAnalyze = file) => {
+    if (!fileToAnalyze) return;
     setLoading(true); setError(null); setResult(null);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', fileToAnalyze);
       const r = await axios.post(`${API_BASE}/currency/analyze`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       setResult(r.data);
     } catch (e) {
@@ -267,32 +267,19 @@ export default function CurrencyDetector() {
 
   const reset = () => { setFile(null); setPreview(null); setResult(null); setError(null); };
 
-  const loadSample = async () => {
+  const loadSample = async (samplePath) => {
     try {
-      // generate a synthetic 500x500 INR-style sample image in the browser
-      const c = document.createElement('canvas');
-      c.width = 600; c.height = 300;
-      const ctx = c.getContext('2d');
-      // base
-      ctx.fillStyle = '#E0F4E8'; ctx.fillRect(0, 0, 600, 300);
-      // big numeral
-      ctx.fillStyle = '#7A4A2A';
-      ctx.font = 'bold 110px monospace';
-      ctx.fillText('500', 30, 200);
-      // "RBI" wordmark
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText('RBI', 30, 50);
-      // stripe
-      ctx.fillStyle = '#1A6B3A';
-      ctx.fillRect(420, 30, 12, 240);
-      // random detail noise
-      for (let i = 0; i < 60; i++) {
-        ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.15})`;
-        ctx.fillRect(Math.random() * 600, Math.random() * 300, Math.random() * 6, Math.random() * 6);
-      }
-      c.toBlob((b) => { if (b) onSelect(b); }, 'image/jpeg', 0.9);
+      setShowSampleMenu(false);
+      setMode('upload');
+      setLoading(true);
+      const response = await fetch(samplePath);
+      const blob = await response.blob();
+      const f = new File([blob], samplePath.split('/').pop(), { type: blob.type });
+      onSelect(f);
+      await analyze(f);
     } catch (e) {
-      console.error(e);
+      console.error('Failed to load sample', e);
+      setLoading(false);
     }
   };
 
@@ -317,11 +304,30 @@ export default function CurrencyDetector() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 relative">
           <ModeToggle mode={mode} onChange={(m) => { setMode(m); reset(); }} />
-          <button onClick={loadSample} className="px-3 py-2.5 rounded-xl bg-black border border-white/15 text-muted hover:text-white text-[12px] font-semibold flex items-center gap-1.5">
-            <ImageIcon size={13} /> Try sample
+          <button 
+            onClick={() => setShowSampleMenu(!showSampleMenu)} 
+            className="px-3 py-2.5 rounded-xl bg-black border border-white/15 text-muted hover:text-white text-[12px] font-semibold flex items-center gap-1.5"
+          >
+            <ImageIcon size={13} /> Try sample <ChevronDown size={13} />
           </button>
+          
+          <AnimatePresence>
+            {showSampleMenu && (
+              <motion.div
+                initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }}
+                className="absolute top-full mt-2 right-0 w-48 bg-[#0A0A0A] border border-white/10 rounded-xl overflow-hidden shadow-2xl z-50 flex flex-col"
+              >
+                <div className="px-3 py-2 text-[10px] font-bold text-muted uppercase tracking-widest border-b border-white/10">Real Notes</div>
+                <button onClick={() => loadSample('/samples/real_1.jpg')} className="px-3 py-2 text-[12px] text-white hover:bg-white/5 text-left transition-colors">₹2000 Note (Real)</button>
+                <button onClick={() => loadSample('/samples/real_2.jpg')} className="px-3 py-2 text-[12px] text-white hover:bg-white/5 text-left transition-colors">₹500 Note (Real)</button>
+                <div className="px-3 py-2 text-[10px] font-bold text-muted uppercase tracking-widest border-b border-t border-white/10">Fake Notes</div>
+                <button onClick={() => loadSample('/samples/fake_1.jpg')} className="px-3 py-2 text-[12px] text-white hover:bg-white/5 text-left transition-colors">₹2000 Note (Fake)</button>
+                <button onClick={() => loadSample('/samples/fake_2.jpg')} className="px-3 py-2 text-[12px] text-white hover:bg-white/5 text-left transition-colors">₹500 Note (Fake)</button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
@@ -341,7 +347,7 @@ export default function CurrencyDetector() {
               <RefreshCw size={13} />
             </button>
             <button
-              onClick={analyze}
+              onClick={() => analyze()}
               disabled={!file || loading}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold uppercase tracking-wider text-[13px] transition-all text-black disabled:opacity-30"
               style={{ background: '#FFFFFF', boxShadow: file && !loading ? '0 0 22px rgba(34,197,94,0.40)' : 'none' }}
@@ -474,17 +480,19 @@ function ResultPanel({ data, onLink, toast }) {
 
       {/* Three risk cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="rounded-2xl p-4 bg-black border border-white/10 flex items-center gap-3">
-          <div className="relative">
-            <ConfidenceGauge value={data.confidence} color={v.color} />
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <p className="text-[18px] font-bold font-mono leading-none text-white">{data.confidence}</p>
-              <p className="text-[9px] text-muted font-mono mt-0.5">%</p>
-            </div>
-          </div>
+        <div className="rounded-2xl p-4 bg-black border border-white/10 flex flex-col justify-between">
           <div>
-            <p className="text-[10px] text-muted uppercase tracking-[0.18em] font-bold">Confidence</p>
-            <p className="text-[12px] text-muted mt-1">Probability the note is genuine.</p>
+            <p className="text-[10px] text-muted uppercase tracking-[0.18em] font-bold mb-1">Confidence</p>
+          </div>
+          <div className="flex items-center gap-3 mt-2">
+            <div className="relative shrink-0">
+              <ConfidenceGauge value={data.confidence} color={v.color} size={64} stroke={6} />
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <p className="text-[14px] font-bold font-mono leading-none text-white">{Math.round(data.confidence)}</p>
+                <p className="text-[8px] text-muted font-mono mt-0.5">%</p>
+              </div>
+            </div>
+            <p className="text-[11px] text-muted leading-relaxed">Probability the note is genuine.</p>
           </div>
         </div>
 

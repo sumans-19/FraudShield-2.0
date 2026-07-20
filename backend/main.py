@@ -379,11 +379,14 @@ async def currency_analyze(file: UploadFile = File(...)):
     (running on :8001) and returns its full response. The frontend never
     needs to know the second service exists."""
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=120.0) as client:
             files = {"file": (file.filename, await file.read(), file.content_type)}
             r = await client.post(f"{CURRENCY_API}/api/currency/analyze", files=files)
         return r.json()
     except Exception as exc:
+        print(f"[currency] Error in proxy: {exc}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=503, detail=f"Currency service unavailable: {exc}")
 
 
