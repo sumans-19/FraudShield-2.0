@@ -87,3 +87,14 @@ desktop.ini
 *.orig
 test.png
 =2.16.0
+
+# ── Android ──────────────────────────────────────────────────
+.gradle/
+android/.gradle/
+android/app/build/
+android/build/
+local.properties
+android/local.properties
+*.apk
+*.aar
+

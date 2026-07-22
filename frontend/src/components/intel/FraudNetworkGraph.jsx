@@ -32,8 +32,8 @@ const E = {
 
 // Max nodes to show per type (reduces clutter)
 const TYPE_LIMIT = {
-  kingpin_account:5, mule_account:6, bank_account:6,
-  victim:5, scammer_number:4, device:4,
+  kingpin_account:5, mule_account:8, bank_account:8,
+  victim:12, scammer_number:8, device:8,
 };
 
 // Node box size [half-width, half-height]
@@ -71,6 +71,13 @@ function buildGraph(nodes, links) {
 
   const kept = [];
   Object.entries(byType).forEach(([type, group]) => {
+    // Prioritize mobile reports so they are always included in the visible slice
+    group.sort((a, b) => {
+      const aMobile = a.source === 'mobile_app' ? 1 : 0;
+      const bMobile = b.source === 'mobile_app' ? 1 : 0;
+      return bMobile - aMobile;
+    });
+
     const lim = TYPE_LIMIT[type] ?? 5;
     const slice = group.slice(0, lim);
     const r = RADII[type] ?? 500;
@@ -278,7 +285,7 @@ export default function FraudNetworkGraph() {
 
     // Subtle radial dot grid
     const step=40;
-    for(let x=step;x<W;x+=step){for(let y=step;y<H;y+=step++){
+    for(let x=step;x<W;x+=step){for(let y=step;y<H;y+=step){
       ctx.beginPath();ctx.arc(x,y,1,0,Math.PI*2);
       ctx.fillStyle='rgba(255,255,255,0.025)';ctx.fill();
     }}
@@ -634,6 +641,80 @@ function DetailPanel({node,details,onClose,labelOf,typeOf}){
             <div className="p-2.5 rounded-xl border" style={{borderColor:`${T.mule_account.color}40`,background:`${T.mule_account.color}10`}}>
               <p className="text-[8px] uppercase tracking-widest font-bold mb-0.5" style={{color:T.mule_account.color}}>Amount Lost</p>
               <p className="text-[14px] font-bold font-mono" style={{color:T.mule_account.color}}>₹{node.amount_lost.toLocaleString('en-IN')}</p>
+            </div>
+          )}
+
+          {node.source === 'mobile_app' && (
+            <div className="mt-3 p-3 rounded-xl border border-red-500/30 bg-red-950/20 space-y-3">
+              <div className="flex items-center gap-2 text-red-400">
+                <ShieldAlert size={16}/>
+                <span className="text-[10px] uppercase font-bold tracking-wider">Scam Risk Alert</span>
+              </div>
+              
+              <div className="space-y-1">
+                <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Scam Classification</p>
+                <p className="text-[12px] font-semibold text-slate-200">{node.classification || 'Unknown Scam'}</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Risk Level</p>
+                  <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold ${
+                    node.risk_level === 'CRITICAL' || node.risk_level === 'HIGH' 
+                      ? 'bg-red-500/20 text-red-400' 
+                      : 'bg-yellow-500/20 text-yellow-400'
+                  }`}>
+                    {node.risk_level} ({node.risk_score}%)
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Confidence</p>
+                  <p className="text-[11px] font-semibold text-slate-200">{node.confidence}%</p>
+                </div>
+              </div>
+
+              {node.caller_type && (
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Caller Type</p>
+                  <p className="text-[11px] text-slate-300 font-semibold">{node.caller_type}</p>
+                </div>
+              )}
+
+              {node.summary && (
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">AI Analysis Summary</p>
+                  <p className="text-[10px] text-slate-300 leading-normal">{node.summary}</p>
+                </div>
+              )}
+
+              {node.notes && (
+                <div className="space-y-1 p-2 rounded bg-black/30 border border-slate-800">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Conversation Transcript / Notes</p>
+                  <p className="text-[10px] text-slate-300 italic leading-normal">"{node.notes}"</p>
+                </div>
+              )}
+
+              {node.reasons && node.reasons.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Red Flags Flagged</p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    {node.reasons.map((r, i) => (
+                      <li key={i} className="text-[9px] text-slate-300 leading-normal">{r}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {node.actions && node.actions.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[8px] text-slate-500 uppercase tracking-widest font-bold">Actions Taken / Advised</p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    {node.actions.map((a, i) => (
+                      <li key={i} className="text-[9px] text-slate-300 leading-normal">{a}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>

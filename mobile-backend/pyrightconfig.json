@@ -1,0 +1,8 @@
+{
+  "venvPath": "d:/fraudshield/backend",
+  "venv": "venv",
+  "pythonVersion": "3.13",
+  "extraPaths": ["."],
+  "reportMissingTypeStubs": false,
+  "reportMissingModuleSource": false
+}

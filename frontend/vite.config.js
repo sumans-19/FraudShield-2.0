@@ -15,7 +15,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 // server), avoiding the "Mixed Content" block in Chrome/Safari.
 
 const BACKEND_HOST = process.env.VITE_BACKEND_HOST || '127.0.0.1';
-const BACKEND_PORT = process.env.VITE_BACKEND_PORT || '8000';
+const BACKEND_PORT = process.env.VITE_BACKEND_PORT || '8081';
 const CURRENCY_PORT = process.env.VITE_CURRENCY_PORT || '8001';
 
 export default defineConfig({

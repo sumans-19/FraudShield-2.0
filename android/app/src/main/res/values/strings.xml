@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FraudShield AI</string>
+    <string name="app_tagline">Real-Time Digital Arrest Scam Risk Assessment</string>
+
+    <!-- Permissions -->
+    <string name="permission_overlay_title">Display Overlay</string>
+    <string name="permission_overlay_desc">Show the protective bubble during calls</string>
+    <string name="permission_phone_title">Phone State</string>
+    <string name="permission_phone_desc">Detect when calls start and end</string>
+    <string name="permission_notification_title">Notifications</string>
+    <string name="permission_notification_desc">Show service notification</string>
+
+    <!-- Overlay -->
+    <string name="bubble_label">FraudShield AI</string>
+    <string name="bubble_assess">Assess Current Call</string>
+
+    <!-- Questionnaire -->
+    <string name="question_caller_identity">Who is the caller claiming to be?</string>
+    <string name="question_continue">Continue</string>
+    <string name="question_analyze">Analyze Now</string>
+    <string name="question_skip_notes">Skip notes &amp; analyze</string>
+
+    <!-- Result -->
+    <string name="result_title">Risk Assessment</string>
+    <string name="result_disconnect">Disconnect</string>
+    <string name="result_call_1930">Call 1930</string>
+    <string name="result_notify_family">Notify Family</string>
+    <string name="result_share">Share</string>
+
+    <!-- Notification -->
+    <string name="notification_channel_name">FraudShield Active Protection</string>
+    <string name="notification_title">FraudShield Active</string>
+    <string name="notification_text">Tap the floating bubble to assess a suspicious call</string>
+
+    <!-- Privacy -->
+    <string name="privacy_notice">FraudShield AI never records your calls, accesses audio, or shares personal data.</string>
+</resources>

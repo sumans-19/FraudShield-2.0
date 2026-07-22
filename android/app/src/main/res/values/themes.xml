@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base application theme (used for manifest) -->
+    <style name="Theme.FraudShieldAI" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/deep_navy</item>
+        <item name="android:navigationBarColor">@color/deep_navy</item>
+        <item name="android:windowBackground">@color/deep_navy</item>
+    </style>
+
+    <!-- Splash screen theme -->
+    <style name="Theme.FraudShieldAI.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.FraudShieldAI</item>
+    </style>
+</resources>

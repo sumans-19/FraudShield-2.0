@@ -102,6 +102,20 @@ class AnalyzeResponse(BaseModel):
     timestamp: str
 
 
+class MobileReportRequest(BaseModel):
+    """Request from the mobile app to add a completed scam analysis to the fraud network."""
+    caller_type: str = Field(..., description="Who the caller claimed to be")
+    answers: List[str] = Field(default=[], description="User observations from the questionnaire")
+    notes: str = Field(default="", description="Free-text notes about the call")
+    risk: int = Field(..., ge=0, le=100, description="Risk score 0-100")
+    risk_level: str = Field(..., description="LOW / MEDIUM / HIGH / CRITICAL")
+    classification: str = Field(..., description="Scam classification label")
+    confidence: int = Field(..., ge=0, le=100, description="AI confidence 0-100")
+    summary: str = Field(..., description="Human-readable assessment summary")
+    reasons: List[str] = Field(default=[], description="Risk indicators identified")
+    actions: List[str] = Field(default=[], description="Recommended actions")
+
+
 class SignupRequest(BaseModel):
     email: str
     password: str
@@ -138,6 +152,107 @@ def read_root():
 def get_fraud_network():
     data, _ = get_or_create_data()
     return data
+
+
+@app.post("/api/fraud-network/add-report")
+def add_mobile_report(payload: MobileReportRequest):
+    """
+    Receives a completed scam analysis from the FraudShield mobile app and
+    injects a new victim node (plus edges) into the in-memory fraud network
+    graph so it appears on the web dashboard's network visualization.
+    """
+    data, g = get_or_create_data()
+
+    # Generate a unique victim node ID
+    existing_victim_ids = [n["id"] for n in data["nodes"] if n["type"] == "victim"]
+    next_index = len(existing_victim_ids)
+    node_id = f"victim_{next_index}"
+    # Ensure uniqueness in case of collisions
+    while g.has_node(node_id):
+        next_index += 1
+        node_id = f"victim_{next_index}"
+
+    ts = now_iso()
+
+    # Build the victim node
+    # Use the caller_type + first few answers to build a descriptive label
+    city = "Unknown"
+    name = f"Mobile Report #{next_index}"
+    victim_node = {
+        "id": node_id,
+        "label": f"{name}\n(Mobile Report)",
+        "name": name,
+        "city": city,
+        "type": "victim",
+        "amount_lost": 0,
+        "val": 1.0,
+        "reports_filed": 1,
+        "first_seen": ts,
+        # Mobile-app analysis metadata
+        "source": "mobile_app",
+        "caller_type": payload.caller_type,
+        "risk_score": payload.risk,
+        "risk_level": payload.risk_level,
+        "classification": payload.classification,
+        "confidence": payload.confidence,
+        "summary": payload.summary,
+        "reasons": payload.reasons,
+        "actions": payload.actions,
+        "answers": payload.answers,
+        "notes": payload.notes,
+        "reported_at": ts,
+    }
+
+    # Position the node in the victim layer (y ≈ 30..70)
+    victim_node["x"] = random.uniform(-600, 600)
+    victim_node["y"] = random.uniform(30, 70)
+
+    # Add the node to both the raw data store and the NetworkX graph
+    data["nodes"].append(victim_node)
+    g.add_node(node_id, **victim_node)
+
+    # --- Create edges ---
+    edges_created = []
+
+    # 1. Link to a random scammer number (the caller)
+    scammer_ids = [n["id"] for n in data["nodes"] if n["type"] == "scammer_number"]
+    if scammer_ids:
+        scammer = random.choice(scammer_ids)
+        edge_called = {
+            "source": scammer,
+            "target": node_id,
+            "relationship_type": "called",
+            "calls": 1,
+            "duration_sec": random.randint(60, 600),
+            "timestamp": ts,
+        }
+        data["edges"].append(edge_called)
+        g.add_edge(scammer, node_id, **edge_called)
+        edges_created.append(edge_called)
+
+    # 2. For HIGH / CRITICAL risk, also link to a mule account
+    if payload.risk_level in ("HIGH", "CRITICAL"):
+        mule_ids = [n["id"] for n in data["nodes"] if n["type"] == "mule_account"]
+        if mule_ids:
+            mule = random.choice(mule_ids)
+            edge_transfer = {
+                "source": node_id,
+                "target": mule,
+                "relationship_type": "transferred_to",
+                "amount": random.randint(10000, 200000),
+                "txn_id": f"UPI/MOBILE-{int(datetime.now(timezone.utc).timestamp())}",
+                "timestamp": ts,
+            }
+            data["edges"].append(edge_transfer)
+            g.add_edge(node_id, mule, **edge_transfer)
+            edges_created.append(edge_transfer)
+
+    return {
+        "ok": True,
+        "node_id": node_id,
+        "edges_created": len(edges_created),
+        "message": f"Report added to fraud network as {node_id}",
+    }
 
 
 @app.get("/api/fraud-clusters")
