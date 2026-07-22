@@ -4,98 +4,86 @@
   
   **Next-Generation AI Cybercrime Investigation & Network Analysis Platform**
   
-  [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-  [![Next.js](https://img.shields.io/badge/Next.js-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
-  [![Groq AI](https://img.shields.io/badge/Powered_by-Groq_AI-f55036?style=for-the-badge)](https://groq.com/)
 </div>
 
----
 
-> [!IMPORTANT]
-> FraudShield aggregates siloed cybercrime data (UPI, Crypto, Emails, Telegram, Phone Numbers) into a unified visual graph, empowering Law Enforcement to track fraud rings, identify kingpins, and stop organized scams in real-time.
+FraudShield 2.0 is an intelligent, multi-layered platform designed to detect, track, and prevent financial fraud. It bridges the gap between citizen reporting and law enforcement action using AI, graph intelligence, and computer vision.
 
-## 🌟 The Problem
-Cybercrime operates in complex, organized networks. Traditional reporting mechanisms treat incidents as isolated events, missing the broader connections between scammers, mules, and kingpins. **FraudShield bridges this gap.**
+## 🚀 Key Features
 
-## ✨ Features
+### 1. Citizen Fraud Shield: Scam Classifier & Chatbot
+* **What it is:** A secure, citizen-facing chatbot (Telegram/Web) to report suspicious interactions without sharing sensitive data like OTPs or bank details.
+* **How it works:** Powered by the **Anthropic Claude API**, it detects patterns across five red-flag categories (authority impersonation, urgency, financial demand, etc.). Outputs a safe, suspicious, or high-risk verdict with clear guidance (e.g., "Hang up. Call 1930"). 
 
-### 🕸️ Interactive Network Intelligence
-Stop looking at spreadsheets. FraudShield dynamically maps connections between scammers, victims, and digital assets (Bank Accounts, Crypto Wallets, UPI IDs) using a massive **React Flow** powered intelligence canvas. 
+### 2. Fraud Network Graph Intelligence
+* **What it is:** A real-time, auditable intelligence graph built with **Python** and **NetworkX**.
+* **How it works:** Automatically maps scammers, victims, mule accounts, and devices from high-risk reports. Uses connected-component analysis to surface emerging fraud rings and degree-centrality to identify kingpins for priority investigation. 
 
-### 🧠 Multi-Modal AI Extraction
-Upload a screenshot of a WhatsApp scam, or forward a voice note to our Telegram bot. FraudShield handles the rest:
-- **Vision:** Extracts OCR text and context using **Qwen Vision**.
-- **Audio:** Transcribes scam calls instantly via **Whisper-Large**.
-- **NLP:** Classifies the fraud type, severity, and targets using **Llama 3**.
+### 3. Geospatial Crime Pattern Intelligence Dashboard
+* **What it is:** A live command-centre map for law enforcement, built with **React**, **Leaflet**, and **FastAPI**.
+* **How it works:** Aggregates complaints at the city/district level to preserve privacy while providing a real-time incident feed and a ranked "Priority Dispatch" list to optimise patrol deployments.
 
-### 🛡️ Zero-Trust PII Redaction
-Citizen privacy is paramount. Integrated with **Microsoft Presidio**, FraudShield automatically redacts all Personally Identifiable Information (PII) before it ever hits the LLMs or analyst dashboards, complete with strict regex parsing to prevent misclassification.
+### 4. Counterfeit Currency Identification Agent
+* **What it is:** A fast computer-vision screening layer for bank tellers and field officers.
+* **How it works:** Uses a fine-tuned CNN (**MobileNetV2/ResNet**) to analyse print quality and security features. Optimised for high recall to ensure suspicious notes are flagged for full forensic hardware verification. Images are processed in-memory ensuring strict privacy.
 
-### ⚡ Live AI Investigation Summaries
-Click on any node in the graph, and our backend dynamically aggregates its true financial exposure, victim count, and edge connections, prompting Groq to generate a professional, actionable **Law Enforcement Intelligence Summary** on the fly.
-
-### 📍 Geo-Spatial Threat Mapping
-Visualize the physical operational hotspots of threat actors across the country using interactive Leaflet-powered heatmaps.
+### 5. Multi-Channel Citizen Access & Guided Reporting
+* **What it is:** Frictionless access via Telegram bots and web chat widgets, with WhatsApp and IVR on the roadmap.
+* **How it works:** Uses session-only memory—discarding conversations immediately after extracting anonymised fraud signals. Automatically generates structured incident reports for high-risk verdicts and links victims directly to official portals (cybercrime.gov.in / 1930).
 
 ---
 
-## 🏗️ Architecture & Tech Stack
+## 🛠 Tech Stack
 
-FraudShield is built for extreme performance and scalability.
-
-| Layer | Technology |
-|---|---|
-| **Frontend** | Next.js 14, React 18, TailwindCSS, React Flow, Recharts |
-| **Backend** | Python, FastAPI, WebSockets, Uvicorn, SQLAlchemy |
-| **AI Models** | Groq API (Llama 3.1, Whisper-v3, Qwen-Vision), Microsoft Presidio |
-| **Database** | PostgreSQL (Asyncpg) + Alembic Migrations |
-
----
-
-## 🚀 Getting Started
-
-> [!TIP]
-> Ensure you have PostgreSQL, Python 3.12+, and Node 18+ installed before beginning.
-
-### 1️⃣ Backend Setup
-```bash
-git clone https://github.com/nandiprasadkm18/FraudShield.git
-cd FraudShield/backend
-
-# Initialize virtual environment
-python -m venv venv
-source venv/bin/activate  # (Windows: venv\Scripts\activate)
-
-# Install requirements
-pip install -r requirements.txt
-
-# Configure environment variables (Add GROQ_API_KEY and TELEGRAM_BOT_TOKEN)
-# Copy the structure from your environment to a .env file
-
-# Run database migrations
-alembic upgrade head
-
-# Start the intelligence engine
-uvicorn app.main:app --reload --port 8000
-```
-
-### 2️⃣ Frontend Setup
-```bash
-cd ../frontend
-
-# Install Node dependencies
-npm install
-
-# Start the dashboard
-npm run dev
-```
-> The dashboard will be live at `http://localhost:3000`
+* **Frontend:** Next.js 14, React 18, TailwindCSS, React Flow, Recharts
+* **Backend:** Python, FastAPI, WebSockets, Uvicorn, SQLAlchemy
+* **Tchnology:** CV(Computer Vision), CNN, MobileNetV2/ResNet
+* **Database:** Postgres, MongoDB
+* **Graph Intelligence:** NetworkX
+* **AI & Machine Learning:** Anthropic Claude API, MobileNetV2/ResNet CNN
+* **Multi-Channel Access:** Twilio(whatsapp) , Telegram Bot
 
 ---
 
-## 🤝 Contributing
-Built with passion for the **ET Hackathon**. If you are a developer, security analyst, or law enforcement officer, we welcome your PRs! 
+## 🚦 Getting Started
 
-<div align="center">
-  <i>"Connecting the dots, breaking the rings."</i>
-</div>
+### Prerequisites
+* Node.js & npm
+* Python 3.8+
+* API keys for Anthropic Claude (if required by environment) , Groq Or Gemini
+
+### Installation & Setup
+
+1. **Clone the repository:**
+   ```bash
+   git clone <your-repository-url>
+   cd "FraudShield 2.0"
+   ```
+
+2. **Start the Main Backend:**
+   ```bash
+   cd backend
+   python -m venv venv
+   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   pip install -r requirements.txt
+   uvicorn main:app --reload
+   ```
+
+3. **Start the Currency Detection API:**
+   ```bash
+   cd backend/currency-detection
+   python currency_api.py
+   ```
+
+4. **Start the Frontend:**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+## 🔒 Privacy & Security by Design
+* **Data Minimization:** No PII, OTPs, or bank details are collected by the reporting bots.
+* **Session-Only Memory:** Chatbot conversations exist only for the duration of the session.
+* **Auditable Intelligence:** Every node in the fraud graph carries a verifiable source tag and timestamp.
+* **In-Memory Processing:** Currency images are never stored locally or remotely.
