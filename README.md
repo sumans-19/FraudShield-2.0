@@ -28,10 +28,13 @@ FraudShield 2.0 is an intelligent, multi-layered platform designed to detect, tr
 
 ## 🛠 Tech Stack
 
-* **Frontend:** React, React-Leaflet
+* **Frontend:** React, React-Leaflet, NextJS 
 * **Backend:** Python, FastAPI, Uvicorn
+* **Tchnology:** CV(Computer Vision), CNN, MobileNetV2/ResNet
+* **Database:** Postgres, MongoDB
 * **Graph Intelligence:** NetworkX
 * **AI & Machine Learning:** Anthropic Claude API, MobileNetV2/ResNet CNN
+* **Multi-Channel Access:** Twilio(whatsapp) , Telegram Bot
 
 ---
 
@@ -40,7 +43,7 @@ FraudShield 2.0 is an intelligent, multi-layered platform designed to detect, tr
 ### Prerequisites
 * Node.js & npm
 * Python 3.8+
-* API keys for Anthropic Claude (if required by environment)
+* API keys for Anthropic Claude (if required by environment) , Groq Or Gemini
 
 ### Installation & Setup
 
